@@ -14,6 +14,28 @@ bits-per-byte regress by 27.36% and 16.21%. Use the full structured request
 format and evaluate on your own workload. This release processes text;
 it does not transcribe audio, recognize image pixels, or synthesize audio.
 
+## Preview an input without a model
+
+Python 3.9+ is enough for this step. Try a known OCR discrepancy before installing ML packages.
+The first argument is visible reference text, the second is the OCR candidate. Repeat
+`--ocr-pair` for aligned blocks. Use redirection only with a new filename.
+
+```bash
+python scripts/infer.py --list-examples
+python scripts/infer.py --ocr-pair 'Order TW-0193' 'Order TW-O193' --preview
+python scripts/infer.py --example ocr_correction --preview > request.json
+python scripts/infer.py --messages request.json --preview
+```
+
+`--preview` prints the resolved messages and generation limit as JSON. It never loads model
+code or weights, tokenizes, or writes a prediction. The input text is visible in stdout.
+Keep sensitive text out of shared terminals and logs. The example's outer `reference` answer
+is omitted. The structured task itself **includes the reference OCR text** and requires an edit.
+Use it for a known error, not to decide whether an unknown document needs correction.
+For other tasks use `--messages` with the matching example format. Remove `--preview` only
+when you are ready to run inference. Token length is checked during inference.
+To test the eight inputs offline run `python -m unittest discover -s tests`.
+
 ## Quick start
 
 Tested with Python 3.12, PyTorch 2.11.0, CUDA 13.0 and H200 GPUs. Native
@@ -43,6 +65,22 @@ python scripts/infer.py --prompt '請將 5083 逐位讀出。' --max-new-tokens 
 
 The final command illustrates the API; reliable free-form instruction
 following is **not** established. [Full usage and precision notes](docs/usage.md).
+
+## Check a saved OCR edit
+
+After setup, keep the same request for both steps. Here is a CPU example.
+
+```bash
+python scripts/infer.py --messages request.json --device cpu --output result.json
+python scripts/infer.py --messages request.json --check-ocr-result result.json
+```
+
+The first command returns the raw prediction even if it is truncated or malformed.
+Check stderr and `limit_reached`. The second command runs offline with the standard library.
+It returns 1 for a failed check and 0 when the single known replacement,
+its evidence IDs and the complete output text match the supplied reference.
+This narrow check does not grade confidence, other tasks or free-form answers.
+A longer generation limit cannot guarantee valid JSON.
 
 ## What was trained
 

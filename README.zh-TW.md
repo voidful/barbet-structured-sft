@@ -16,6 +16,19 @@
 BPB（越低越好）分別退步 27.36%、16.21%。這次只訓練文字，沒有直接
 處理音訊、影像像素或產生語音波形。1M 是設定上限，並非本版重新驗證的能力。
 
+## 先預覽自己的文字
+
+這一步只需 Python 3.9 以上版本。`--ocr-pair` 的第一個參數是清晰參照，第二個是 OCR 辨識結果。以下把訂單編號的數字 0 誤讀成英文字母 O。多個對齊區塊可以重複傳入 `--ocr-pair`。
+
+```bash
+python scripts/infer.py --list-examples
+python scripts/infer.py --ocr-pair '訂單編號 TW-0193' '訂單編號 TW-O193' --preview
+python scripts/infer.py --example ocr_correction --preview > request.json
+python scripts/infer.py --messages request.json --preview
+```
+
+`--preview` 只列出實際訊息及生成長度上限的 JSON，不需下載權重或安裝模型套件。畫面會顯示完整輸入，請避免在共享終端輸入敏感內容，重導輸出請用新檔名。範例最外層的 `reference` 解答不會送入模型，但結構化訊息本身**含有清晰參照**，且指定要修正已知錯誤，不能用來判斷一份未知文件是否有錯。其他任務可參照對應範例用 `--messages` 載入。移除 `--preview` 才會載入模型、檢查實際 token 長度並推論。執行 `python -m unittest discover -s tests` 可離線檢查八個範例。
+
 ## 開始使用
 
 ```bash
@@ -32,6 +45,17 @@ python scripts/infer.py --example ocr_correction --device cuda:0
 Mamba 與 causal-conv1d 需要相容的 CUDA 建置環境。載入器會保留
 336 個 FP32 Mamba 參數，其餘權重為 BF16；不要對整個模型呼叫
 `.half()` 或 `.bfloat16()`。短輸入可使用 `--device cpu`。
+
+## 檢查一次 OCR 修正
+
+安裝後以剛才保存的 `request.json` 試跑短輸入。推論指令保留原始預測，即使生成被截斷或格式錯誤，也會輸出結果並在標準錯誤顯示警告。
+
+```bash
+python scripts/infer.py --messages request.json --device cpu --output result.json
+python scripts/infer.py --messages request.json --check-ocr-result result.json
+```
+
+第二行只需標準函式庫。檢查範圍是兩份對齊文字之間一個已知的區塊差異，會比對替換動作、證據識別碼與完整文字。通過回傳 0，失敗回傳 1。未檢查信心值或其他任務。遇到截斷時請檢查 `limit_reached` 和模型輸出，增加長度上限也不保證一定能產生有效 JSON。
 
 ## 訓練與公開證據
 
