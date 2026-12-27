@@ -22,10 +22,15 @@ BPB（越低越好）分別退步 27.36%、16.21%。這次只訓練文字，沒�
 
 ```bash
 python scripts/infer.py --list-examples
+python scripts/infer.py --ocr-pair '訂單編號 TW-0193' '訂單編號 TW-O193' --inspect-ocr
 python scripts/infer.py --ocr-pair '訂單編號 TW-0193' '訂單編號 TW-O193' --preview
 python scripts/infer.py --example ocr_correction --preview > request.json
 python scripts/infer.py --messages request.json --preview
 ```
+
+用 `--inspect-ocr` 在窄螢幕逐段對照清晰參照（REF）和辨識文字（OCR）。每一段列出證據編號，`changed` 表示文字有差異，`same` 表示相同。引號與換行會轉義，內容會出現在畫面上。要儲存模型實際輸入時請用 `--preview`。兩種模式皆可離線使用。
+
+手改 OCR 請求時，每個證據編號必須唯一、每段文字都要有內容，參照與辨識結果的段數也要相同。程式依照順序配對，仍需自行確認每對指的是同一段。
 
 `--preview` 只列出實際訊息及生成長度上限的 JSON，不需下載權重或安裝模型套件。畫面會顯示完整輸入，請避免在共享終端輸入敏感內容，重導輸出請用新檔名。範例最外層的 `reference` 解答不會送入模型，但結構化訊息本身**含有清晰參照**，且指定要修正已知錯誤，不能用來判斷一份未知文件是否有錯。其他任務可參照對應範例用 `--messages` 載入。移除 `--preview` 才會載入模型、檢查實際 token 長度並推論。執行 `python -m unittest discover -s tests` 可離線檢查八個範例。
 

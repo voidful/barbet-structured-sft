@@ -22,10 +22,19 @@ The first argument is visible reference text, the second is the OCR candidate. R
 
 ```bash
 python scripts/infer.py --list-examples
+python scripts/infer.py --ocr-pair 'Order TW-0193' 'Order TW-O193' --inspect-ocr
 python scripts/infer.py --ocr-pair 'Order TW-0193' 'Order TW-O193' --preview
 python scripts/infer.py --example ocr_correction --preview > request.json
 python scripts/infer.py --messages request.json --preview
 ```
+
+For a compact comparison, `--inspect-ocr` prints the reference and OCR text
+beside their evidence IDs. Each pair is marked `same` or `changed`. Quotes and
+line breaks are escaped. This view shows your text on screen. Use `--preview`
+to save the actual input JSON. Both commands work offline. In a hand-edited OCR
+request, each unit needs a unique ID and nonempty text. The reference and
+candidate blocks must have the same number of units. They are paired in order,
+so check that corresponding units still describe the same passage.
 
 `--preview` prints the resolved messages and generation limit as JSON. It never loads model
 code or weights, tokenizes, or writes a prediction. The input text is visible in stdout.

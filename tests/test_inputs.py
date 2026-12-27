@@ -42,6 +42,31 @@ class InputTests(unittest.TestCase):
             path.write_text(result.stdout, encoding='utf-8-sig')
             self.assertEqual(json.loads(cli('--messages', path, '--preview').stdout), payload)
 
+    def test_ocr_review_and_hand_edited_ids(self):
+        args = ['--ocr-pair', '甲', '甲', '--ocr-pair', '訂單 01', '訂單 O1']
+        view = cli(*args, '--inspect-ocr')
+        self.assertEqual(view.returncode, 0, view.stderr)
+        self.assertIn('[1] same', view.stdout)
+        self.assertIn('[2] changed', view.stdout)
+        self.assertIn('hyp:u02', view.stdout)
+        self.assertNotIn('BARBET_SFT_REQUEST', view.stdout)
+        self.assertEqual(cli('--prompt', 'normal', '--inspect-ocr').returncode, 2)
+        data = json.loads(cli(*args, '--preview').stdout)
+        message = data['messages'][-1]
+        request = json.loads(message['content'].split('payload=', 1)[1][:-1])
+        hyp = request['inputs'][1]['units']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'custom.json'
+            for bad in ('hyp:u01', 'ref:u01', '', None):
+                hyp[1]['id'] = bad
+                message['content'] = 'BARBET_SFT_REQUEST_V3(payload=' + json.dumps(request) + ')'
+                path.write_text(json.dumps(data))
+                for mode in ['--preview', '--inspect-ocr']:
+                    result = cli('--messages', path, mode)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, '')
+                    self.assertNotIn('訂單', result.stderr)
+
     def test_bad_messages_are_actionable_and_no_output_is_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'input.json'

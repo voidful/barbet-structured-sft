@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import sys
+import shutil
+import unicodedata
 
 
 def ocr_messages(template, pairs):
@@ -28,21 +30,86 @@ def ocr_messages(template, pairs):
     return messages
 
 
+def ocr_blocks(messages):
+    """Return aligned OCR edit blocks, or None for a different task."""
+    raw = messages[-1]['content']
+    prefix = 'BARBET_SFT_REQUEST_V3(payload='
+    if not raw.startswith(prefix):
+        return None
+    if not raw.endswith(')'):
+        raise ValueError('Missing closing parenthesis on the structured request.')
+    try:
+        request = json.loads(raw[len(prefix):-1])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f'Invalid request JSON at line {exc.lineno}, column {exc.colno}.') from exc
+    if not isinstance(request, dict):
+        raise ValueError('Expected an object in the structured request.')
+    if request.get('task_family') != 'OCR_CORRECTION' or request.get('primitive') != 'EDIT':
+        return None
+    blocks = {}
+    seen = set()
+    inputs = request.get('inputs')
+    if not isinstance(inputs, list):
+        raise ValueError('OCR inputs must be a list of aligned blocks.')
+    for block in inputs:
+        if not isinstance(block, dict) or block.get('type') not in ('reference_ocr', 'ocr_hypothesis'):
+            raise ValueError('Expected reference_ocr and ocr_hypothesis blocks.')
+        kind = block['type']
+        units = block.get('units')
+        if kind in blocks or not isinstance(units, list) or not units:
+            raise ValueError(f'Expected one nonempty {kind} block.')
+        for index, unit in enumerate(units, 1):
+            label = f'{kind} unit {index}'
+            if not isinstance(unit, dict) or not isinstance(unit.get('id'), str) or not unit['id'].strip():
+                raise ValueError(f'{label} needs an evidence ID.')
+            if unit['id'] in seen:
+                raise ValueError(f'Duplicate evidence ID at {label}. Give each unit a unique ID.')
+            seen.add(unit['id'])
+            if not isinstance(unit.get('text'), str) or not unit['text'].strip():
+                raise ValueError(f'{label} needs nonempty text.')
+        blocks[kind] = units
+    if len(blocks) != 2 or len(blocks['reference_ocr']) != len(blocks['ocr_hypothesis']):
+        raise ValueError('Expected the same number of aligned reference and OCR units.')
+    return blocks['reference_ocr'], blocks['ocr_hypothesis']
+
+
+def inspect_ocr(ref, hyp):
+    """Wrap the human-readable view without changing the model input."""
+    width = max(20, shutil.get_terminal_size().columns)
+
+    def emit(text):
+        line = ''
+        used = 0
+        for char in text:
+            size = 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+            if used + size > width:
+                print(line)
+                line, used = '  ', 2
+            line += char
+            used += size
+        print(line)
+
+    changes = sum(a['text'] != b['text'] for a, b in zip(ref, hyp))
+    emit(f'Pairs: {len(ref)}  Changed: {changes}')
+    for index, (a, b) in enumerate(zip(ref, hyp), 1):
+        status = 'same' if a['text'] == b['text'] else 'changed'
+        emit(f'[{index}] {status}')
+        for kind, unit in (('REF', a), ('OCR', b)):
+            ident = json.dumps(unit['id'], ensure_ascii=False)
+            text = json.dumps(unit['text'], ensure_ascii=False)
+            emit(f'  {kind} {ident} {text}')
+
+
 def check_ocr_result(messages, result):
     """Check a single-block replacement against the visible reference, offline."""
     if not isinstance(result, dict) or not isinstance(result.get('prediction'), str):
         raise ValueError('Expected the JSON record written by --output.')
     if result.get('limit_reached') is not False or result.get('eos') is not True:
         raise ValueError('Generation did not reach EOS. Retry with an appropriate limit and inspect the result.')
-    raw = messages[-1]['content']
-    prefix = 'BARBET_SFT_REQUEST_V3(payload='
-    if not raw.startswith(prefix) or not raw.endswith(')'):
-        raise ValueError('Use a structured OCR example or --ocr-pair input.')
-    request = json.loads(raw[len(prefix):-1])
-    if request['task_family'] != 'OCR_CORRECTION' or request['primitive'] != 'EDIT':
+    blocks = ocr_blocks(messages)
+    if blocks is None:
         raise ValueError('Expected an OCR_CORRECTION edit request.')
-    blocks = {block['type']: block['units'] for block in request['inputs']}
-    ref, hyp = blocks['reference_ocr'], blocks['ocr_hypothesis']
+    ref, hyp = blocks
     changes = [(a, b) for a, b in zip(ref, hyp) if a['text'] != b['text']]
     if len(ref) != len(hyp) or len(changes) != 1:
         raise ValueError('This check requires aligned blocks with exactly one known difference.')
@@ -74,6 +141,8 @@ def main():
     parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--max-new-tokens', type=int)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--inspect-ocr', action='store_true',
+                        help='Compare aligned OCR units by ID in a narrow terminal without loading a model')
     parser.add_argument('--preview', action='store_true',
                         help='Validate and print the resolved input as JSON without downloading or running a model')
     parser.add_argument('--check-ocr-result', type=Path, metavar='RECORD',
@@ -82,6 +151,8 @@ def main():
     args = parser.parse_args()
     examples = Path(__file__).resolve().parents[1] / 'examples'
     names = sorted(p.stem for p in examples.glob('*.json') if p.stem != 'index')
+    if args.inspect_ocr and (args.preview or args.check_ocr_result or args.output or args.list_examples):
+        parser.error('Use --inspect-ocr on its own with an OCR input.')
     if args.list_examples and (args.check_ocr_result or args.preview or args.output):
         parser.error('Use --list-examples on its own.')
     if args.list_examples:
@@ -126,6 +197,15 @@ def main():
     limit = args.max_new_tokens if args.max_new_tokens is not None else default_limit
     if type(limit) is not int or limit <= 0:
         parser.error('max_new_tokens must be a positive integer. Use --max-new-tokens N to override.')
+    try:
+        blocks = ocr_blocks(messages)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.inspect_ocr:
+        if blocks is None:
+            parser.error('Use --ocr-pair or a structured OCR edit request with --inspect-ocr.')
+        inspect_ocr(*blocks)
+        return
     if args.preview:
         print(json.dumps(dict(messages=messages, max_new_tokens=limit), ensure_ascii=False, indent=2))
         return
