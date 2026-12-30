@@ -14,6 +14,8 @@ bits-per-byte regress by 27.36% and 16.21%. Use the full structured request
 format and evaluate on your own workload. This release processes text;
 it does not transcribe audio, recognize image pixels, or synthesize audio.
 
+[Examples](examples) · [Inference requirements](requirements-inference.txt) · [Training requirements](requirements-training.txt) · [Tests](tests)
+
 ## Preview an input without a model
 
 Python 3.9+ is enough for this step. Try a known OCR discrepancy before installing ML packages.
